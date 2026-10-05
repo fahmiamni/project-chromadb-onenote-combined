@@ -16,7 +16,7 @@ RAW_DIR = REPO_ROOT / "data" / "raw"
 COLLECTION_NAME = "onenote_notes"
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 
-NOTEBOOKS = ["Onenote Work", "Onenote Home"]
+NOTEBOOKS = ["Onenote Work", "Onenote Home","Onenote Coding"]
 
 
 def slugify(name: str) -> str:
