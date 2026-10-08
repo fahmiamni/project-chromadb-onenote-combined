@@ -5,6 +5,9 @@ Reuses the auth (MSAL token cache + refresh) from the existing OneNote MCP serve
 at C:\\Users\\ASUS\\onenote-mcp-server, so you do not need to re-authenticate.
 Uses its own httpx client with retry/backoff on rate limits (429) and a short
 delay between requests so we stay within Microsoft Graph API limits.
+
+Re-running resumes from the last saved JSON: already-downloaded pages are
+skipped, and pages that were skipped due to errors are retried.
 """
 
 import argparse
@@ -27,11 +30,23 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 ONENOTE_MCP_DIR = r"C:\Users\ASUS\onenote-mcp-server"
 GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 TIMEOUT = 60.0
-MAX_RETRIES = 10
+MAX_RETRIES = 5
 INITIAL_DELAY = 3.0  # seconds to wait before first request
 REQUEST_DELAY = 0.6  # seconds between page content requests
+MAX_REQUEST_DELAY = 8.0  # cap for adaptive throttling after 429s
 SAVE_EVERY = 50  # save progress every N pages
 COLLECTION_DELAY = 2.0  # seconds between top-level collection fetches
+
+# Adaptive throttle: raised on 429/5xx, decayed back down on success.
+_throttle = [REQUEST_DELAY]
+
+
+def _throttle_up():
+    _throttle[0] = min(_throttle[0] * 2, MAX_REQUEST_DELAY)
+
+
+def _throttle_down():
+    _throttle[0] = max(REQUEST_DELAY, _throttle[0] / 2)
 
 
 class PageSkipped(Exception):
@@ -46,16 +61,27 @@ class SkippableStatusError(Exception):
 
 
 async def get_with_retry(client: httpx.AsyncClient, token: str, url: str) -> httpx.Response:
-    """GET with retry/backoff on 429 and 5xx, honoring Retry-After."""
+    """GET with retry/backoff on 429, 5xx and network errors, honoring Retry-After."""
     for attempt in range(1, MAX_RETRIES + 1):
-        r = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+        try:
+            r = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+        except httpx.HTTPError as e:
+            print(f"    ! {type(e).__name__} on {url} - retry {attempt}/{MAX_RETRIES}")
+            await asyncio.sleep(min(2 ** (attempt + 1), 60))
+            continue
         if r.status_code == 404:
             # No longer exists -> skip permanently.
             raise SkippableStatusError(404, url)
         if r.status_code in (429,) or r.status_code >= 500:
+            _throttle_up()
             retry_after = r.headers.get("Retry-After")
-            wait = float(retry_after) if retry_after else min(2 ** (attempt + 1), 60)
-            print(f"    ! {r.status_code} on {url} - retry {attempt}/{MAX_RETRIES} in {wait}s")
+            wait = min(2 ** (attempt + 1), 60)
+            if retry_after:
+                try:
+                    wait = float(retry_after)
+                except ValueError:
+                    pass
+            print(f"    ! {r.status_code} on {url} - retry {attempt}/{MAX_RETRIES} in {wait:.0f}s")
             await asyncio.sleep(wait)
             continue
         if r.status_code >= 400:
@@ -112,6 +138,27 @@ async def get_all_sections_from_group(
     return sections
 
 
+def load_existing(out_path: Path) -> dict:
+    """Load previously extracted pages as {page_id: entry}, so a re-run resumes."""
+    if not out_path.exists():
+        return {}
+    try:
+        with open(out_path, "r", encoding="utf-8") as f:
+            records = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+    existing = {}
+    for p in records:
+        if p.get("page_id"):
+            existing.setdefault(p["page_id"], p)
+    return existing
+
+
+def save_pages(out_path: Path, pages: list) -> None:
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(pages, f, ensure_ascii=False, indent=2)
+
+
 async def extract(notebook_name: str, out_path: Path) -> list:
     sys.path.insert(0, ONENOTE_MCP_DIR)
     import onenote_mcp_server as one
@@ -123,6 +170,13 @@ async def extract(notebook_name: str, out_path: Path) -> list:
         )
     token = one.access_token
 
+    existing = load_existing(out_path)
+    # Pages with content are skipped on resume; skipped (empty) ones are retried.
+    downloaded = {pid for pid, p in existing.items() if p.get("content_html")}
+    if existing:
+        print(f"  Resuming with {len(existing)} pages already in {out_path.name}")
+
+    total_skipped = 0
     async with httpx.AsyncClient(timeout=TIMEOUT) as client:
         await asyncio.sleep(INITIAL_DELAY)
         notebooks = await fetch_all(client, token, f"{GRAPH_BASE}/me/onenote/notebooks")
@@ -135,42 +189,53 @@ async def extract(notebook_name: str, out_path: Path) -> list:
 
         sections = await get_all_sections(client, token, target["id"])
 
-        total_skipped = 0
-        all_pages = []
-        for section in sections:
-            pages = await fetch_all(
-                client, token, f"{GRAPH_BASE}/me/onenote/sections/{section['id']}/pages"
-            )
-            for page in pages:
-                try:
-                    r = await get_with_retry(
-                        client,
-                        token,
-                        f"{GRAPH_BASE}/me/onenote/pages/{page['id']}/content",
-                    )
-                    content_html = r.text
-                except SkippableStatusError as e:
-                    total_skipped += 1
-                    print(f"    ! Skipped page {page.get('title', page['id'])}: {e}")
-                    content_html = ""
-                all_pages.append(
-                    {
+        save_marker = len(existing)
+        try:
+            for section in sections:
+                pages = await fetch_all(
+                    client, token,
+                    f"{GRAPH_BASE}/me/onenote/sections/{section['id']}/pages",
+                    COLLECTION_DELAY,
+                )
+                new_in_section = 0
+                for page in pages:
+                    if page["id"] in downloaded:
+                        continue
+                    try:
+                        r = await get_with_retry(
+                            client,
+                            token,
+                            f"{GRAPH_BASE}/me/onenote/pages/{page['id']}/content",
+                        )
+                        content_html = r.text
+                    except SkippableStatusError as e:
+                        total_skipped += 1
+                        print(f"    ! Skipped page {page.get('title', page['id'])}: {e}")
+                        content_html = ""
+                    existing[page["id"]] = {
                         "notebook": notebook_name,
                         "section": section.get("displayName", ""),
                         "page_title": page.get("title", ""),
                         "page_id": page["id"],
                         "content_html": content_html,
                     }
-                )
-                if len(all_pages) % SAVE_EVERY == 0:
-                    with open(out_path, "w", encoding="utf-8") as f:
-                        json.dump(all_pages, f, ensure_ascii=False, indent=2)
-                    print(f"  ... saved {len(all_pages)} pages so far")
-                await asyncio.sleep(REQUEST_DELAY)
-            print(f"  [{section.get('displayName', '')}] {len(pages)} pages")
+                    if content_html:
+                        downloaded.add(page["id"])
+                    new_in_section += 1
+                    if len(existing) - save_marker >= SAVE_EVERY:
+                        save_pages(out_path, list(existing.values()))
+                        save_marker = len(existing)
+                        print(f"  ... saved {len(existing)} pages so far")
+                    _throttle_down()
+                    await asyncio.sleep(_throttle[0])
+                print(f"  [{section.get('displayName', '')}] {len(pages)} pages ({new_in_section} new)")
+        except KeyboardInterrupt:
+            print("\nInterrupted - saving progress...")
+        finally:
+            save_pages(out_path, list(existing.values()))
 
     print(f"\nSkipped {total_skipped} pages due to errors.")
-    return all_pages
+    return list(existing.values())
 
 
 async def main(argv=None):
@@ -180,11 +245,14 @@ async def main(argv=None):
     for name in names:
         out_path = RAW_DIR / f"{slugify(name)}.json"
         print(f"Extracting notebook: {name}")
-        pages = await extract(name, out_path)
+        try:
+            pages = await extract(name, out_path)
+        except SkippableStatusError as e:
+            print(f"\nAborted: rate limited or server error on {e.url}")
+            print(f"Partial progress kept in {out_path} - re-run to resume.")
+            continue
         print(f"\nTotal pages extracted: {len(pages)}")
-
-        with open(out_path, "w", encoding="utf-8") as f:
-            json.dump(pages, f, ensure_ascii=False, indent=2)
+        save_pages(out_path, pages)
         print(f"Saved to {out_path}")
 
 
