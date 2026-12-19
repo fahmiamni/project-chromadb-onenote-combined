@@ -162,7 +162,15 @@ def save_pages(out_path: Path, pages: list) -> None:
 
 
 async def extract(notebook_name: str, out_path: Path) -> list:
-    sys.path.insert(0, ONENOTE_MCP_DIR)
+    if not (ONENOTE_MCP_DIR / "onenote_mcp_server.py").exists():
+        sys.exit(
+            f"onenote_mcp_server.py not found in ONENOTE_MCP_DIR: {ONENOTE_MCP_DIR}\n"
+            "Fix: set it to your OneNote MCP server folder, e.g.\n"
+            '  $env:ONENOTE_MCP_DIR = "C:\\Users\\ASUS\\onenote-mcp-server"\n'
+            "or remove the variable to use the default (~/onenote-mcp-server):\n"
+            "  Remove-Item Env:ONENOTE_MCP_DIR"
+        )
+    sys.path.insert(0, str(ONENOTE_MCP_DIR))
     import onenote_mcp_server as one
 
     if not await one.ensure_valid_token():
