@@ -187,3 +187,22 @@ venv
 
 # Files
 notes_raw.json
+
+# Kilo Code tooling
+.kilo/
+
+# Local secrets and data stores
+.env.*
+!.env.example
+!.env.sample
+.secrets/
+secrets.*
+*credentials*.json
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.pem
+*.key
+*.p12
+*.pfx

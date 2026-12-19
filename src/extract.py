@@ -2,7 +2,8 @@
 """Extract all page content from a specific OneNote notebook into a JSON file.
 
 Reuses the auth (MSAL token cache + refresh) from the existing OneNote MCP server
-at C:\\Users\\ASUS\\onenote-mcp-server, so you do not need to re-authenticate.
+(looked up via the ONENOTE_MCP_DIR environment variable, defaulting to
+~/onenote-mcp-server), so you do not need to re-authenticate.
 Uses its own httpx client with retry/backoff on rate limits (429) and a short
 delay between requests so we stay within Microsoft Graph API limits.
 
@@ -14,6 +15,7 @@ import argparse
 import asyncio
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -27,7 +29,7 @@ logging.getLogger("onenote_mcp_server").setLevel(logging.WARNING)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-ONENOTE_MCP_DIR = r"C:\Users\ASUS\onenote-mcp-server"
+ONENOTE_MCP_DIR = Path(os.environ.get("ONENOTE_MCP_DIR") or Path.home() / "onenote-mcp-server")
 GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 TIMEOUT = 60.0
 MAX_RETRIES = 5

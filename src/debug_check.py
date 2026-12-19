@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-import asyncio, sys, httpx, json
-sys.path.insert(0, r'C:\Users\ASUS\onenote-mcp-server')
+import asyncio, os, sys, httpx, json
+sys.path.insert(0, os.environ.get('ONENOTE_MCP_DIR') or os.path.expanduser(r'~\onenote-mcp-server'))
 import onenote_mcp_server as one
 
 async def check():
