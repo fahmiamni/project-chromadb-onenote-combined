@@ -183,6 +183,9 @@ cython_debug/
 
 # Folder
 data
+
+# Shareable bundle for the Hermes agent (contains note data — never commit)
+hermes-bundle/
 venv
 
 # Files

@@ -2,6 +2,7 @@
 """Shared helpers: HTML -> text cleaning, chunking, and embedding function."""
 
 import hashlib
+import os
 import re
 from pathlib import Path
 
@@ -11,7 +12,8 @@ from chromadb import Documents, EmbeddingFunction, Embeddings
 from sentence_transformers import SentenceTransformer
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DB_PATH = REPO_ROOT / "data"
+# Allow relocating the index (e.g. a synced copy on another machine).
+DB_PATH = Path(os.environ.get("ONENOTE_DB_PATH") or REPO_ROOT / "data")
 RAW_DIR = REPO_ROOT / "data" / "raw"
 COLLECTION_NAME = "onenote_notes"
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
