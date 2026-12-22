@@ -146,11 +146,18 @@ async def _refresh() -> bool:
     return await _manual_refresh()
 
 
-async def get_valid_token() -> str | None:
-    """Return a valid access token from cache/refresh, or None if unavailable."""
+async def get_valid_token(force_refresh: bool = False) -> str | None:
+    """Return a valid access token from cache/refresh, or None if unavailable.
+
+    force_refresh=True skips the cached token (used when Graph replies 401)."""
     if not access_token:
         load_tokens()
-    if access_token and token_expires_at and time.time() < token_expires_at:
+    if (
+        not force_refresh
+        and access_token
+        and token_expires_at
+        and time.time() < token_expires_at
+    ):
         return access_token
     if await _refresh():
         return access_token

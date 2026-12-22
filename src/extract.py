@@ -56,14 +56,26 @@ class SkippableStatusError(Exception):
         super().__init__(f"{status} for {url}")
 
 
-async def get_with_retry(client: httpx.AsyncClient, token: str, url: str) -> httpx.Response:
-    """GET with retry/backoff on 429, 5xx and network errors, honoring Retry-After."""
+async def get_with_retry(client: httpx.AsyncClient, url: str, token_fn) -> httpx.Response:
+    """GET with retry/backoff on 429, 5xx and network errors, honoring Retry-After.
+
+    token_fn(force_refresh=False) -> str | None. On 401 the token is refreshed
+    and the request retried, so runs longer than an access-token lifetime work."""
+    token = await token_fn()
+    if not token:
+        raise SkippableStatusError(401, url)
     for attempt in range(1, MAX_RETRIES + 1):
         try:
             r = await client.get(url, headers={"Authorization": f"Bearer {token}"})
         except httpx.HTTPError as e:
             print(f"    ! {type(e).__name__} on {url} - retry {attempt}/{MAX_RETRIES}")
             await asyncio.sleep(min(2 ** (attempt + 1), 60))
+            continue
+        if r.status_code == 401:
+            # Access token expired mid-run -> refresh it and retry.
+            token = await token_fn(force=True)
+            if not token:
+                raise SkippableStatusError(401, url)
             continue
         if r.status_code == 404:
             # No longer exists -> skip permanently.
@@ -86,11 +98,11 @@ async def get_with_retry(client: httpx.AsyncClient, token: str, url: str) -> htt
     raise SkippableStatusError(429, url)
 
 
-async def fetch_all(client: httpx.AsyncClient, token: str, url: str, delay: float = 0.0) -> list:
+async def fetch_all(client: httpx.AsyncClient, url: str, token_fn, delay: float = 0.0) -> list:
     """Fetch a Graph collection, following @odata.nextLink pagination."""
     items = []
     while url:
-        r = await get_with_retry(client, token, url)
+        r = await get_with_retry(client, url, token_fn)
         data = r.json()
         items.extend(data.get("value", []))
         url = data.get("@odata.nextLink")
@@ -100,37 +112,41 @@ async def fetch_all(client: httpx.AsyncClient, token: str, url: str, delay: floa
 
 
 async def get_all_sections(
-    client: httpx.AsyncClient, token: str, notebook_id: str
+    client: httpx.AsyncClient, token_fn, notebook_id: str
 ) -> list:
     """Recursively fetch all sections from a notebook, including those
     nested inside section groups."""
     sections = await fetch_all(
-        client, token,
+        client,
         f"{GRAPH_BASE}/me/onenote/notebooks/{notebook_id}/sections",
+        token_fn,
     )
     section_groups = await fetch_all(
-        client, token,
+        client,
         f"{GRAPH_BASE}/me/onenote/notebooks/{notebook_id}/sectionGroups",
+        token_fn,
     )
     for sg in section_groups:
-        sections.extend(await get_all_sections_from_group(client, token, sg["id"]))
+        sections.extend(await get_all_sections_from_group(client, token_fn, sg["id"]))
     return sections
 
 
 async def get_all_sections_from_group(
-    client: httpx.AsyncClient, token: str, group_id: str
+    client: httpx.AsyncClient, token_fn, group_id: str
 ) -> list:
     """Recursively fetch sections from a section group and its nested groups."""
     sections = await fetch_all(
-        client, token,
+        client,
         f"{GRAPH_BASE}/me/onenote/sectionGroups/{group_id}/sections",
+        token_fn,
     )
     sub_groups = await fetch_all(
-        client, token,
+        client,
         f"{GRAPH_BASE}/me/onenote/sectionGroups/{group_id}/sectionGroups",
+        token_fn,
     )
     for sg in sub_groups:
-        sections.extend(await get_all_sections_from_group(client, token, sg["id"]))
+        sections.extend(await get_all_sections_from_group(client, token_fn, sg["id"]))
     return sections
 
 
@@ -156,8 +172,11 @@ def save_pages(out_path: Path, pages: list) -> None:
 
 
 async def extract(notebook_name: str, out_path: Path) -> list:
+    async def token_fn(force: bool = False) -> str | None:
+        return await get_valid_token(force_refresh=force)
+
     try:
-        token = await get_valid_token()
+        token = await token_fn()
     except AuthError as e:
         sys.exit(str(e))
     if not token:
@@ -176,7 +195,7 @@ async def extract(notebook_name: str, out_path: Path) -> list:
     total_skipped = 0
     async with httpx.AsyncClient(timeout=TIMEOUT) as client:
         await asyncio.sleep(INITIAL_DELAY)
-        notebooks = await fetch_all(client, token, f"{GRAPH_BASE}/me/onenote/notebooks")
+        notebooks = await fetch_all(client, f"{GRAPH_BASE}/me/onenote/notebooks", token_fn)
         target = next((n for n in notebooks if n.get("displayName") == notebook_name), None)
         if not target:
             raise RuntimeError(
@@ -184,14 +203,15 @@ async def extract(notebook_name: str, out_path: Path) -> list:
                 f"Available: {[n.get('displayName') for n in notebooks]}"
             )
 
-        sections = await get_all_sections(client, token, target["id"])
+        sections = await get_all_sections(client, token_fn, target["id"])
 
         save_marker = len(existing)
         try:
             for section in sections:
                 pages = await fetch_all(
-                    client, token,
+                    client,
                     f"{GRAPH_BASE}/me/onenote/sections/{section['id']}/pages",
+                    token_fn,
                     COLLECTION_DELAY,
                 )
                 new_in_section = 0
@@ -201,8 +221,8 @@ async def extract(notebook_name: str, out_path: Path) -> list:
                     try:
                         r = await get_with_retry(
                             client,
-                            token,
                             f"{GRAPH_BASE}/me/onenote/pages/{page['id']}/content",
+                            token_fn,
                         )
                         content_html = r.text
                     except SkippableStatusError as e:
