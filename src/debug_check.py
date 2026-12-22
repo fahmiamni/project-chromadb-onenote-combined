@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
-import asyncio, os, sys, httpx, json
-sys.path.insert(0, os.environ.get('ONENOTE_MCP_DIR') or os.path.expanduser(r'~\onenote-mcp-server'))
-import onenote_mcp_server as one
+"""Diagnostic: verifies auth and prints notebooks/sections/page counts."""
+import asyncio, json, sys
+from pathlib import Path
+
+import httpx
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from auth import get_valid_token
 
 async def check():
-    await one.ensure_valid_token()
-    token = one.access_token
+    token = await get_valid_token()
+    if not token:
+        sys.exit("Not authenticated. Run: python src\\auth.py")
 
     async with httpx.AsyncClient(timeout=30) as client:
         r = await client.get("https://graph.microsoft.com/v1.0/me/onenote/notebooks",

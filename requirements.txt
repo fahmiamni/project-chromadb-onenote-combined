@@ -3,6 +3,5 @@ sentence-transformers
 beautifulsoup4
 lxml
 msal
-fastmcp
 httpx
 python-dotenv

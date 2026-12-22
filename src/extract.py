@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Extract all page content from a specific OneNote notebook into a JSON file.
 
-Reuses the auth (MSAL token cache + refresh) from the existing OneNote MCP server
-(looked up via the ONENOTE_MCP_DIR environment variable, defaulting to
-~/onenote-mcp-server), so you do not need to re-authenticate.
-Uses its own httpx client with retry/backoff on rate limits (429) and a short
+Authenticates to Microsoft Graph with MSAL device flow (see src/auth.py) and
+uses its own httpx client with retry/backoff on rate limits (429) and a short
 delay between requests so we stay within Microsoft Graph API limits.
 
 Re-running resumes from the last saved JSON: already-downloaded pages are
@@ -15,21 +13,17 @@ import argparse
 import asyncio
 import json
 import logging
-import os
 import sys
 from pathlib import Path
 
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from auth import AuthError, get_valid_token
 from common import NOTEBOOKS, RAW_DIR, slugify
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
-logging.getLogger("onenote_mcp_server").setLevel(logging.WARNING)
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-
-ONENOTE_MCP_DIR = Path(os.environ.get("ONENOTE_MCP_DIR") or Path.home() / "onenote-mcp-server")
 GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 TIMEOUT = 60.0
 MAX_RETRIES = 5
@@ -162,23 +156,16 @@ def save_pages(out_path: Path, pages: list) -> None:
 
 
 async def extract(notebook_name: str, out_path: Path) -> list:
-    if not (ONENOTE_MCP_DIR / "onenote_mcp_server.py").exists():
+    try:
+        token = await get_valid_token()
+    except AuthError as e:
+        sys.exit(str(e))
+    if not token:
         sys.exit(
-            f"onenote_mcp_server.py not found in ONENOTE_MCP_DIR: {ONENOTE_MCP_DIR}\n"
-            "Fix: set it to your OneNote MCP server folder, e.g.\n"
-            '  $env:ONENOTE_MCP_DIR = "C:\\Users\\<you>\\onenote-mcp-server"\n'
-            "or remove the variable to use the default (~/onenote-mcp-server):\n"
-            "  Remove-Item Env:ONENOTE_MCP_DIR"
+            "Not authenticated to Microsoft Graph. Run:\n"
+            "  python src\\auth.py\n"
+            "and complete the device-code sign-in (tokens are cached afterwards)."
         )
-    sys.path.insert(0, str(ONENOTE_MCP_DIR))
-    import onenote_mcp_server as one
-
-    if not await one.ensure_valid_token():
-        raise RuntimeError(
-            "Not authenticated. Run OneNote MCP authentication first, "
-            "or set AZURE_CLIENT_ID and complete device flow."
-        )
-    token = one.access_token
 
     existing = load_existing(out_path)
     # Pages with content are skipped on resume; skipped (empty) ones are retried.

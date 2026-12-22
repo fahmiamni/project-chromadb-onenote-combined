@@ -45,6 +45,9 @@ pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
+Then set `AZURE_CLIENT_ID` in `.env` and sign in once — see
+[Authentication](#authentication).
+
 ## Configure your notebooks
 
 Copy `.env.example` to `.env` and edit it:
@@ -70,11 +73,43 @@ Or point a run at a single notebook without editing anything:
 python src\extract.py --notebook "My Notes"
 ```
 
+## Authentication
+
+`extract.py` reads your notes through the Microsoft Graph API using a
+Microsoft identity app registered under your own account (one-time setup):
+
+1. Sign in to the [Azure Portal](https://portal.azure.com) →
+   **Microsoft Entra ID** → **App registrations** → **New registration**.
+   - Name: anything (e.g. `onenote-search`)
+   - Supported account types: **Personal Microsoft accounts only** (or the
+     default *any organizational directory and personal Microsoft accounts*)
+   - No redirect URI needed (device-code flow)
+2. **API permissions** → Add a permission → **Microsoft Graph** →
+   **Delegated**: `Notes.Read`, `Notes.ReadWrite`, `User.Read`,
+   `offline_access`.
+3. Copy the **Application (client) ID** into `.env`:
+
+   ```ini
+   AZURE_CLIENT_ID=00000000-0000-0000-0000-000000000000
+   ```
+
+4. Sign in once:
+
+   ```powershell
+   python src\auth.py
+   ```
+
+   It prints a URL and a code — open the URL in a browser and sign in.
+   Tokens are cached to `~/.onenote_mcp_tokens.json` and refreshed
+   automatically from then on.
+
+The app registration is yours alone: only your account can authorize it, and
+your notes are only ever read by your own machine.
+
 ## Requirements
 
-- **Authentication**: `extract.py` reuses the MSAL token cache from the
-  OneNote MCP server at `~/onenote-mcp-server` (override with the
-  `ONENOTE_MCP_DIR` env var). Authenticate there first.
+- **Authentication**: a free Azure app registration and a one-time
+  device-code sign-in (see [Authentication](#authentication)).
 - **Notebook names** (required): list them in `.env` as `ONENOTE_NOTEBOOKS`
   (see [Configure your notebooks](#configure-your-notebooks)).
 - **Index location**: set `ONENOTE_DB_PATH` to relocate the index
@@ -82,6 +117,8 @@ python src\extract.py --notebook "My Notes"
 
 ## Other files
 
+- `src/auth.py` — Microsoft Graph authentication (device flow + token
+  cache). Run it directly to (re-)authenticate.
 - `src/debug_check.py` — diagnostic: verifies auth and prints
   notebooks/sections/page counts.
 - `src/common.py` — shared helpers (chunking, HTML cleaning, embedding
