@@ -166,7 +166,7 @@ async def extract(notebook_name: str, out_path: Path) -> list:
         sys.exit(
             f"onenote_mcp_server.py not found in ONENOTE_MCP_DIR: {ONENOTE_MCP_DIR}\n"
             "Fix: set it to your OneNote MCP server folder, e.g.\n"
-            '  $env:ONENOTE_MCP_DIR = "C:\\Users\\ASUS\\onenote-mcp-server"\n'
+            '  $env:ONENOTE_MCP_DIR = "C:\\Users\\<you>\\onenote-mcp-server"\n'
             "or remove the variable to use the default (~/onenote-mcp-server):\n"
             "  Remove-Item Env:ONENOTE_MCP_DIR"
         )
