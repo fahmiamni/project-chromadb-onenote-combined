@@ -251,6 +251,12 @@ async def extract(notebook_name: str, out_path: Path) -> list:
 async def main(argv=None):
     args = parse_args(argv)
     names = args.notebook or NOTEBOOKS
+    if not names:
+        sys.exit(
+            "No notebooks configured. Copy .env.example to .env and set "
+            "ONENOTE_NOTEBOOKS (comma-separated OneNote notebook names), "
+            "or pass --notebook to run a single notebook."
+        )
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     for name in names:
         out_path = RAW_DIR / f"{slugify(name)}.json"

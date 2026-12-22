@@ -7,18 +7,29 @@ import re
 from pathlib import Path
 
 from bs4 import BeautifulSoup
+from dotenv import load_dotenv
 
 from chromadb import Documents, EmbeddingFunction, Embeddings
 from sentence_transformers import SentenceTransformer
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+# Optional user config from .env in the repo root (gitignored).
+load_dotenv(REPO_ROOT / ".env")
+
 # Allow relocating the index (e.g. a synced copy on another machine).
 DB_PATH = Path(os.environ.get("ONENOTE_DB_PATH") or REPO_ROOT / "data")
 RAW_DIR = REPO_ROOT / "data" / "raw"
 COLLECTION_NAME = "onenote_notes"
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 
-NOTEBOOKS = ["Onenote Home", "Onenote Coding"]
+# Notebook names come from ONENOTE_NOTEBOOKS (comma-separated) in .env or the
+# environment; names must match OneNote display names exactly (case-sensitive).
+# No defaults here: extract.py refuses to run until the user configures them.
+NOTEBOOKS = [
+    s.strip()
+    for s in os.environ.get("ONENOTE_NOTEBOOKS", "").split(",")
+    if s.strip()
+]
 
 
 def slugify(name: str) -> str:

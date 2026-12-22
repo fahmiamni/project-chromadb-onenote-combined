@@ -16,6 +16,7 @@ Run the scripts in `src/` in this order:
 
 ```powershell
 # 1. Extract all notebooks (slow, rate-limited; resumes if interrupted)
+#    requires .env — see Setup below
 python src\extract.py
 #    or a single notebook:
 python src\extract.py --notebook "Onenote Work"
@@ -39,22 +40,23 @@ python src\query.py "deploy" --notebook "Onenote Work" --section "DevOps"
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+
+# Required: create your local config (gitignored, never committed)
+Copy-Item .env.example .env
 ```
 
 ## Configure your notebooks
 
-All scripts default to the notebooks listed in `src/common.py`:
+Copy `.env.example` to `.env` and edit it:
 
-```python
-NOTEBOOKS = ["Onenote Home", "Onenote Coding"]
+```ini
+ONENOTE_NOTEBOOKS=Onenote Home,Onenote Coding
 ```
 
-Edit that list to match your own notebook names — they must match the exact
-display names in OneNote (case-sensitive):
-
-```python
-NOTEBOOKS = ["Work", "Personal", "Projects"]
-```
+Names must match the exact display names in OneNote (case-sensitive), and
+multiple names are comma-separated. The `.env` file is gitignored, so your
+config survives updates pulled from this repo. `extract.py` won't run until
+you set it (unless you pass `--notebook` for a single run).
 
 Then extract all of them:
 
@@ -62,7 +64,7 @@ Then extract all of them:
 python src\extract.py
 ```
 
-Or point a run at a single notebook without editing the defaults:
+Or point a run at a single notebook without editing anything:
 
 ```powershell
 python src\extract.py --notebook "My Notes"
@@ -73,8 +75,8 @@ python src\extract.py --notebook "My Notes"
 - **Authentication**: `extract.py` reuses the MSAL token cache from the
   OneNote MCP server at `~/onenote-mcp-server` (override with the
   `ONENOTE_MCP_DIR` env var). Authenticate there first.
-- **Notebook names**: edit `NOTEBOOKS` in `src/common.py` to match your own
-  notebooks (see [Configure your notebooks](#configure-your-notebooks)).
+- **Notebook names** (required): list them in `.env` as `ONENOTE_NOTEBOOKS`
+  (see [Configure your notebooks](#configure-your-notebooks)).
 - **Index location**: set `ONENOTE_DB_PATH` to relocate the index
   (default: `data/` in this repo).
 
